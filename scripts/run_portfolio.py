@@ -1,0 +1,145 @@
+"""Stage 5: portfolio load -> validation -> betas -> stress tests -> risk class.
+
+demo    (default): synthetic portfolio, outputs in % only -> reports/portfolio_demo.md, data/demo/portfolio_*.parquet
+private (CRISISLAB_MODE=private): data/private/portfolio.csv or data/private/ibkr_flex.(xml|csv);
+        outputs with amounts -> data/private/out/ (gitignored). Nothing private is written elsewhere.
+Usage: python scripts/run_portfolio.py
+"""
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+import pandas as pd
+
+from crisislab import pipeline
+from crisislab.config import load_settings
+
+
+def pct(x, nd=1):
+    return "" if pd.isna(x) else f"{100 * x:+.{nd}f}%"
+
+
+def table(df: pd.DataFrame) -> str:
+    head = "| " + " | ".join(map(str, df.columns)) + " |\n|" + "---|" * len(df.columns) + "\n"
+    return head + "\n".join("| " + " | ".join("" if pd.isna(v) else str(v) for v in r) + " |"
+                            for r in df.itertuples(index=False))
+
+
+def main() -> None:
+    s = load_settings()
+    pc, rs = s.raw["portfolio"], s.raw["risk_score"]
+    base = pc["base_currency"]
+    r = pipeline.analyze(s)
+    source, pf, h, betas = r["source"], r["pf"], r["holdings"], r["betas"]
+    hyp, eps, totals, values = r["hyp"], r["episodes"], r["totals"], r["values"]
+    score, level, breakdown = r["score"], r["level"], r["breakdown"]
+    flagged = pf[pf["issues"] != ""][["ticker", "issues"]]
+    worst = float(totals["return"].min())
+
+    out_dir = s.path("private_dir") / "out" if s.mode == "private" else s.path("demo_dir")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    prefix = "portfolio_" if s.mode == "demo" else ""
+    keep_h = h if s.mode == "private" else h.drop(columns=[c for c in ("quantity", "value", "price_local") if c in h])
+    keep_h.to_parquet(out_dir / f"{prefix}holdings.parquet", index=False)
+    betas.to_parquet(out_dir / f"{prefix}betas.parquet", index=False)
+    totals.to_parquet(out_dir / f"{prefix}stress.parquet", index=False)
+    breakdown.assign(total=score, level=level).to_parquet(out_dir / f"{prefix}risk_score.parquet", index=False)
+
+    # ---------------- report
+    hold_tbl = pd.DataFrame({
+        "ticker": h["ticker"], "country": h["country"], "currency": h["currency"],
+        "weight": h["weight"].map(lambda v: "" if pd.isna(v) else f"{100 * v:.1f}%"),
+        "last price date": h.get("price_date"), "issues": h["issues"]})
+    if s.mode == "private":
+        hold_tbl.insert(4, f"value, {base}", h["value"].map(lambda v: "" if pd.isna(v) else f"{v:,.0f}"))
+    bcols = [c for c in betas.columns if c.startswith("beta[")]
+    rcols = [c for c in ("r2_home", "n_home", "r2_sector") if c in betas]
+    beta_tbl = betas[["ticker", *bcols, *rcols, "reliable"]].copy()
+    for c in [*bcols, "r2_home", "r2_sector"]:
+        if c in beta_tbl:
+            beta_tbl[c] = beta_tbl[c].map(lambda v: "" if pd.isna(v) else f"{v:.2f}")
+    if "n_home" in beta_tbl:
+        beta_tbl["n_home"] = beta_tbl["n_home"].map(lambda v: "" if pd.isna(v) else int(v))
+    beta_tbl["reliable"] = beta_tbl["reliable"].map({True: "yes", False: "NO"})
+    st_tbl = totals.assign(**{"portfolio return": totals["return"].map(pct)}).drop(columns="return")
+    if s.mode == "private":
+        total_value = h["value"].sum()
+        st_tbl.insert(3, f"P/L, {base}", totals["return"].map(lambda r: f"{r * total_value:,.0f}"))
+    if "proxied positions" in st_tbl:
+        st_tbl["proxied positions"] = st_tbl["proxied positions"].map(lambda v: "" if pd.isna(v) else int(v))
+    epi = eps.set_index("episode_id")
+    st_tbl.insert(2, "window", [f"{pd.Timestamp(epi.loc[k, 'base_date']).date()} → "
+                                f"{pd.Timestamp(epi.loc[k, 'trough_date']).date()}" if k in epi.index else ""
+                                for k in totals["scenario"]])
+    fmt = {"volatility": lambda v: f"{100 * v:.1f}%", "max_drawdown": pct, "top5_share": lambda v: f"{100 * v:.0f}%",
+           "hhi": lambda v: f"{v:.3f}", "beta": lambda v: f"{v:.2f}", "max_country_share": lambda v: f"{100 * v:.0f}%",
+           "foreign_ccy_share": lambda v: f"{100 * v:.0f}%", "worst_stress_loss": pct}
+    br = breakdown.copy()
+    for col in ("value", "low (0 pts)", "high (100 pts)"):
+        br[col] = [fmt[c](v) for c, v in zip(br["component"], br[col])]
+    br["sub_score"] = br["sub_score"].map(lambda v: f"{v:.0f}")
+    br["points"] = br["points"].map(lambda v: f"{v:.1f}")
+    worst_hyp = max(hyp, key=lambda k: -hyp[k]["contribution"].sum())
+    wt = hyp[worst_hyp].head(5)
+    worst_tbl = pd.DataFrame({"ticker": wt.index, "weight": wt["weight"].map(lambda v: f"{100 * v:.1f}%"),
+                              "position return": wt["return"].map(pct),
+                              "contribution": wt["contribution"].map(lambda v: pct(v, 2))})
+
+    md = f"""# Portfolio stress test and risk class ({s.mode} mode)
+
+*Generated by `scripts/run_portfolio.py`. Portfolio source: `{source}`{' — a SYNTHETIC illustrative portfolio' if s.mode == 'demo' else ''}.
+{'Results are shown in % only.' if s.mode == 'demo' else 'Private output: do not share.'} Analytics, not investment advice; no buy/sell signals.*
+
+## Holdings (base currency {base})
+{table(hold_tbl)}
+
+Positions with issues: {len(flagged)}{' — ' + '; '.join(f"{r.ticker}: {r.issues}" for r in flagged.itertuples()) if len(flagged) else ''}.
+
+## Betas (weekly returns, last {s.raw['stress']['beta_window_weeks']} weeks, local currency)
+Single-factor regressions: one on the home index, and for sector-tagged positions a separate one on the sector index.
+They are kept separate because Korean chip makers are a large part of KOSPI, and a joint regression would split the effect
+arbitrarily. "Reliable" means at least {s.raw['stress']['min_observations']} observations and R² ≥ {s.raw['stress']['min_r2']} on the
+home-index fit. Stress results for positions marked NO rest on a weak fit.
+
+{table(beta_tbl)}
+
+## Stress tests
+Hypothetical: factor shocks from `config.yaml` → `stress.scenarios`. Positions move by beta × shock of their home index. Sector-tagged
+positions use their sector beta when the sector index is shocked. If both indices are shocked, the larger of the two moves is used
+(conservative, never the sum). The currency move is applied exactly.
+Historical: the actual return of the current holdings from day −1 to the index trough of each confirmed episode. Positions without
+prices on those dates are approximated by beta × index move ("proxied positions").
+
+{table(st_tbl)}
+
+**Most vulnerable positions in the worst hypothetical scenario ({worst_hyp})**
+
+{table(worst_tbl)}
+
+## Risk class: **{level}** (score {score:.0f} / 100)
+Each metric is scaled linearly from 0 points (at "low") to 100 points (at "high") and weighted. Levels: < {rs['levels']['low']} low,
+< {rs['levels']['moderate']} moderate, < {rs['levels']['high']} high, else very high. History: {values['history_start']} – {values['history_end']}
+({values['history_days']} daily returns of the current holdings held constant). Beta to {pc['market_factor']}: R² {values['beta_r2']:.2f}, n = {values['beta_n']} weeks.
+
+{table(br[['component', 'value', 'low (0 pts)', 'high (100 pts)', 'sub_score', 'weight', 'points']])}
+
+The class is conditional: it depends on the anchors and weights in `config.yaml` → `risk_score`. Change them and the class can change.
+
+## Limitations
+- Betas estimated from history are unstable in crises, and linear factor stress tests understate tail losses (non-linearity,
+  correlations going to 1, liquidity).
+- Historical replays apply today's holdings to past prices. They don't show what the portfolio actually lost.
+- ETFs count as single positions, so concentration metrics overstate the concentration of a diversified ETF.
+- Volatility and drawdown use the current holdings held constant over the lookback window (no rebalancing, no cash flows).
+"""
+    report = out_dir / "portfolio_report.md" if s.mode == "private" else ROOT / "reports" / "portfolio_demo.md"
+    report.write_text(md, encoding="utf-8")
+    print(f"{level} ({score:.1f}); worst stress {pct(worst)}; report: {report.relative_to(ROOT)}")
+
+
+if __name__ == "__main__":
+    main()

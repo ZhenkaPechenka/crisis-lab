@@ -1,0 +1,171 @@
+# crisis-lab configuration.
+# Values marked "null  # stage N" are deliberately empty: they are chosen from the data
+# at that stage and justified in the README, not guessed up front.
+
+mode: demo            # demo | private ; env var CRISISLAB_MODE overrides
+
+data:
+  start: "2019-01-01" # covers the March 2020 and 2022 control episodes
+  raw_dir: data/raw           # API caches (gitignored)
+  processed_dir: data/processed
+  demo_dir: data/demo         # small precomputed files, committed, used by the public app
+  private_dir: data/private   # real portfolio, gitignored
+
+markets:
+  indices:
+    KOSPI:   {ticker: "^KS11",    country: KR, currency: KRW, fx: USDKRW}
+    BIST100: {ticker: "XU100.IS", country: TR, currency: TRY, fx: USDTRY}
+  fx:                           # quoted as local currency per 1 USD
+    USDKRW: {ticker: "KRW=X"}
+    USDTRY: {ticker: "TRY=X"}
+  controls:
+    SP500:  {ticker: "^GSPC"}
+    SOX:    {ticker: "^SOX"}    # semiconductor index, for sector shocks
+
+episodes:
+  # A crash day = index close-to-close return <= -crash_threshold_pct.
+  # 5 % is close to the 1st percentile of daily returns for both KOSPI and BIST 100 over 2019-2026
+  # (see reports/event_study.md, "Threshold choice", recomputed on every run).
+  crash_threshold_pct: 5.0
+  merge_gap_days: 5             # crash days <= 5 trading days apart (one week) form one episode; day 0 = first
+  window_before: 5              # trading days shown before day 0
+  window_after: 60              # trading days tracked after day 0 (trough is searched in this window)
+  sensitivity_thresholds_pct: [3, 4, 5, 6, 8]
+  sensitivity_gaps: [1, 3, 5, 10]
+  # Shock labels are an INTERPRETATION from measurable features; several labels can apply.
+  classification:
+    global_spx_prev_drop_pct: 2.0     # S&P 500 fell >= 2 % in the US session before day 0 or dated day 0
+    sector_sox_prev_drop_pct: 3.0     # (KR) SOX fell >= 3 pp more than the S&P 500 in the US session before day 0
+    sector_excess_pp: 1.0             # proxies fell >= 1 pp more than their beta to the index implies
+    sector_beta_window: 252           # trading days for that beta (day 0 excluded)
+    sector_proxies:
+      KR: ["005930.KS", "000660.KS"]  # Samsung Electronics, SK hynix (chips)
+      TR: []                          # no sector series loaded for Turkey
+    liquidity_rel_volume: 1.5         # day-0 volume >= 1.5x its trailing 20-day mean
+    liquidity_recovery_days: 10       # ...and back to the day -1 level within 10 trading days
+    local_fx_move_pct: 1.0            # local currency weakened >= 1 % vs USD from day -1 to day 0
+  # Candidates to CHECK against prices (not facts). Day and size are confirmed only by data.
+  candidates:
+    KR: ["2026-03", "2026-06-08", "2026-06-23", "2026-07", "2026-08-19"]
+    TR: ["2026-05-21", "2026-09-16"]
+  controls: ["2020-03", "2022"]
+
+alerts:                         # stage 6 (Telegram). Thresholds are choices, not facts; change them here.
+  portfolio_drawdown_pct: 15.0  # current holdings below their high of the last drawdown_window_days
+  drawdown_window_days: 252
+  concentration_limits:         # share of the portfolio (base currency)
+    position: 0.25
+    country: 0.60
+    foreign_currency: 0.70      # everything not in portfolio.base_currency
+  cooldown_hours: 24            # the same alert (rule + subject) is not repeated within this window
+  daily_summary: false
+  # Bars dated today count as complete after these UTC times (exchange close + buffer). US: 21:30 UTC covers
+  # both EST and EDT. Check against the exchanges' official hours if you change markets.
+  market_close_utc: {KR: "07:00", TR: "15:30", US: "21:30", FX: "23:00"}
+  state_dir: data/state         # cooldowns, pause flag, update offset, send log (gitignored)
+  show_amounts: false           # messages show % only unless explicitly enabled
+
+after_crash:                    # stage 4C (replaces investor flows: KRX data unavailable)
+  horizons: [1, 5, 20]          # trading days after the crash day close
+  n_boot: 10000
+  seed: 7
+  block_days: 20                # moving-block length for the all-days baseline (= longest horizon)
+  min_episodes: 5               # fewer independent episodes -> CI reported as not meaningful
+
+tefas:                          # stage 4D, user-supplied TEFAS export (data/raw/TEFAS -> data/processed/tefas)
+  flow_period: ["2026-02-02", "2026-08-21"]   # assets/shares/investors are reported daily only in this span
+  episode_window: [-10, 20]     # TEFAS business days around an index episode day 0
+  outflow_alert_pct: 1.0        # "category started losing": cumulative net flow <= -1 % of day -1 assets
+  glitch_jump: 0.2              # net flow > 20 % of assets in one snapshot...
+  glitch_offset: 0.8            # ...offset by >= 80 % of its TL amount at the next one = share-count glitch, excluded
+  min_category_value_tl: 1000000000  # report categories with >= 1 bn TL on day -1 only
+  # Public outputs (reports/, data/demo/) replace fund codes with anonymous ids: screening flags are not accusations,
+  # and naming funds next to them in a public portfolio could read as one. Full list: data/processed (local only).
+  anonymize_public: true
+  equity_categories: ["Hisse Senedi Fonu", "Hisse Senedi Yoğun"]
+  # Screening flags = statistical outliers to look into, NOT evidence of fraud. Each flag is one measurable rule.
+  flags:
+    returns_window_days: 504          # ~2 years of daily NAV changes
+    min_return_obs: 120
+    min_peer_group: 10                # category needs >= 10 funds for a peer percentile
+    smooth_peer_pctile: 0.95          # share of up days in the top 5 % of its category...
+    smooth_min_share_up: 0.80         # ...and at least 80 % up days
+    autocorr_min: 0.30                # lag-1 autocorrelation of daily returns (reported-value smoothing)
+    sharpe_peer_pctile: 0.95          # mean/vol of daily returns in the top 5 % of its category
+    concentration_max_class_pct: 90   # one asset class >= 90 % of the portfolio (latest allocation)
+    illiquid_classes: ["venture_capital_investment_fund", "real_estate_investment_fund", "other"]
+    illiquid_min_pct: 50              # appraisal-valued / non-traded assets >= 50 %
+    # Funds holding mostly cash-like instruments rise almost every day by design: smoothness, return-to-risk and
+    # concentration flags are not applied to them (their holdings explain the pattern).
+    cash_like_classes: ["reverse_repo", "repo", "deposit_tl", "deposit_fx", "participation_account_tl", "treasury_bill"]
+    cash_like_exempt_pct: 50
+    inflow_min_start_aum_tl: 10000000 # ignore funds that started the period tiny
+    inflow_min_growth: 1.0            # assets at least doubled over the flow period...
+    inflow_min_flow_share: 0.90       # ...and >= 90 % of the increase came from net new money
+    investor_growth_min: 3.0          # investor count x3 or more over the period
+    investor_min_start: 100
+
+portfolio:                      # stage 5
+  base_currency: USD
+  # Yahoo FX ticker "{CCY}=X" = units of CCY per 1 USD (same convention as KRW=X, TRY=X)
+  ticker_suffix_country: {".KS": KR, ".KQ": KR, ".IS": TR, "": US}
+  home_index: {KR: "^KS11", TR: "XU100.IS", US: "^GSPC"}
+  market_factor: "^GSPC"        # portfolio beta is reported against this index
+  sector_tags:                  # positions that also get a beta to the sector index
+    semis: {index: "^SOX", tickers: ["005930.KS", "000660.KS"]}
+  # IBKR Flex Query, section "Open Positions" (field labels from the IBKR Activity Flex Query reference).
+  # Headers are matched case- and space-insensitively, so "Mark Price" and "markPrice" both work.
+  ibkr:
+    fields:
+      ticker: ["Symbol"]
+      quantity: ["Quantity", "position"]   # "position": older XML attribute name, NOT verified
+      price: ["Mark Price"]
+      cost_price: ["Cost Basis Price"]
+      currency: ["Currency"]
+      asset_class: ["Asset Class", "assetCategory"]  # "assetCategory": XML name, NOT verified
+      date: ["Report Date"]
+      isin: ["ISIN"]
+    supported_asset_classes: ["STK"]
+    # No listing exchange in Open Positions: candidates are tried against Yahoo, ambiguous -> flagged.
+    currency_suffix_candidates: {KRW: [".KS", ".KQ"], TRY: [".IS"], USD: [""]}
+    override_file: data/private/ticker_map.csv     # optional: ibkr_symbol,yahoo_ticker
+
+stress:
+  beta_frequency: W-FRI         # weekly returns: avoids the KR/US/TR closing-time mismatch of daily data
+  beta_window_weeks: 104        # two years
+  min_observations: 52          # fewer -> beta flagged unreliable
+  min_r2: 0.2                   # lower -> beta flagged unreliable (index explains < 20 % of the variance)
+  # Hypothetical scenarios. Factor shocks in %: index names from home_index / sector_tags,
+  # "USD" = change of local currency per USD for every non-USD currency (+ = dollar stronger), or per currency e.g. "KRW".
+  scenarios:
+    - {name: "All equity markets -15%", shocks: {"^GSPC": -15, "^KS11": -15, "XU100.IS": -15, "^SOX": -15}}
+    - {name: "Dollar +10% vs all", shocks: {USD: 10}}
+    - {name: "Dollar -10% vs all", shocks: {USD: -10}}
+    - {name: "Chips -30%", shocks: {"^SOX": -30}}
+    - {name: "Korea crash: KOSPI -20%, KRW -10%", shocks: {"^KS11": -20, KRW: 10}}
+    - {name: "Turkey crash: BIST -20%, TRY -15%", shocks: {"XU100.IS": -20, TRY: 15}}
+  historical_controls: ["2020-03", "2022"]   # plus every confirmed 2026 episode
+
+risk_score:
+  # Each metric is mapped linearly to 0-100 between "low" (score 0) and "high" (score 100), then weighted.
+  # The anchors are judgement calls, documented here so the class is reproducible and adjustable.
+  lookback_days: 504            # history used for volatility and drawdown (current holdings, held constant)
+  components:
+    volatility:        {weight: 0.20, low: 0.08, high: 0.30}  # annualized, USD
+    max_drawdown:      {weight: 0.15, low: -0.10, high: -0.50}
+    top5_share:        {weight: 0.10, low: 0.40, high: 1.00}
+    hhi:               {weight: 0.10, low: 0.10, high: 0.50}  # 0.10 ~ ten equal positions, 0.50 ~ two
+    beta:              {weight: 0.10, low: 0.50, high: 1.50}  # weekly beta to market_factor
+    max_country_share: {weight: 0.10, low: 0.50, high: 1.00}
+    foreign_ccy_share: {weight: 0.10, low: 0.20, high: 0.80}  # share not in base currency
+    worst_stress_loss: {weight: 0.15, low: -0.10, high: -0.40}
+  levels: {low: 25, moderate: 50, high: 75}   # score < 25 low, < 50 moderate, < 75 high, else very high
+
+watch:                          # Telegram watchlist: any Yahoo ticker (stocks "AAPL", "005930.KS"; crypto "BTC-USD")
+  max_tickers: 30               # keeps the number of Yahoo requests per check small
+  benchmark: "^GSPC"            # charts compare the asset with the S&P 500
+  move_pct: {default: 5.0, crypto: 8.0}   # sharp move: last price vs previous close, either direction
+  breakout_days: [20, 252]      # new N-day high / low (252 trading days ~ one year)
+  chart_periods: ["1mo", "3mo", "6mo", "1y", "2y", "5y"]
+  chart_default: "6mo"
+  volume_avg_days: 20

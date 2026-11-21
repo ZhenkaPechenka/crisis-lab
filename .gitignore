@@ -1,0 +1,17 @@
+# secrets
+.env
+.certs/
+# data
+data/raw/
+data/private/
+# python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+APIS.txt
+data/processed/
+# raw Yahoo prices: rebuilt locally by scripts/build_demo_data.py (vendor terms limit redistribution)
+data/demo/prices.parquet
+data/state/
+logs/

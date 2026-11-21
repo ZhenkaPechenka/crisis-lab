@@ -1,0 +1,10 @@
+# Template for APIS.txt (copy to APIS.txt and fill in; APIS.txt is gitignored).
+# Environment variables with the same names override values from APIS.txt
+# (that is how Streamlit Cloud secrets / GitHub Actions secrets are passed).
+ECOS_API_KEY=
+EVDS_API_KEY=
+FRED_API_KEY=
+KRX_ID=
+KRX_PW=
+TELEGRAM_BOT_TOKEN=
+ALLOWED_CHAT_IDS=
