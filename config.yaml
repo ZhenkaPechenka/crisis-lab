@@ -169,3 +169,33 @@ watch:                          # Telegram watchlist: any Yahoo ticker (stocks "
   chart_periods: ["1mo", "3mo", "6mo", "1y", "2y", "5y"]
   chart_default: "6mo"
   volume_avg_days: 20
+
+screener:                       # stock screener on Yahoo's equity screener (yfinance.screen). Choices, not facts.
+  # Yahoo filters by listing venue, not by company domicile: these regions are left out of the query ...
+  exclude_regions: [cn, hk, ru, za, eg]
+  # ... and companies are also dropped by reporting currency (catches e.g. PetroChina listed in Frankfurt)
+  exclude_financial_currencies: [CNY, HKD, MOP, RUB, ZAR, EGP, NGN, KES, MAD, GHS, TND, XOF, XAF, BWP, MUR, NAD, ZMW, UGX, TZS, ETB, DZD, AOA, MWK, RWF]
+  # ... and, for rows enriched with the company profile, by its country
+  exclude_countries: [China, Hong Kong, Macau, Russia]
+  exclude_continent_africa: true
+  # secondary venues that mostly list foreign shares already traded at home (deduplicated otherwise)
+  secondary_exchanges: [FRA, BER, STU, MUN, DUS, HAM, HAN, PNK, CXE, IOB, NEO]
+  keep_foreign_listings_in: [us]   # cross-listings kept only here (US ADRs); others (e.g. Brazilian BDRs) dropped
+  # Yahoo quotes some markets in sub-units
+  subunits: {GBp: [GBP, 100], ILA: [ILS, 100], KWF: [KWD, 1000], ZAc: [ZAR, 100]}
+  min_market_cap_usd: 2.0e+9
+  max_rows_per_region: 500
+  enrich_top: 60                # rows that get the company profile and news (one Yahoo request each)
+  news_days: 7                  # Yahoo returns about the 10 latest items, so 10 means "10 or more"
+  cache_hours: 12
+  defaults:                     # filter defaults shown in the app; null = no limit
+    pe_max: 15.0
+    pe_min: 0.0
+    dividend_yield_min: 3.0     # percent, forward
+    ev_ebitda_max: 12.0
+    roe_min: 0.0                # percent
+    net_debt_ebitda_max: 3.0
+    revenue_growth_min: null    # percent, last twelve months
+  news_flags:                   # words counted in recent headlines; a flag is a prompt to read, not a verdict
+    risk: [investigation, probe, lawsuit, sued, fraud, downgrade, "cuts dividend", "dividend cut", default, bankruptcy, recall, fined, sanction, resigns, "profit warning", "cuts guidance", restatement]
+    positive: [upgrade, "raises dividend", buyback, "share repurchase", beats, "raises guidance", "record profit"]

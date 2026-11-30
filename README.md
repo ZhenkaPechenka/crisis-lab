@@ -176,3 +176,20 @@ The public demo bot runs with `mode: demo` (synthetic portfolio, % only) and nev
 - The real portfolio lives only in `data/private/`, which is gitignored.
 - Demo mode shows results in % only.
 - `python scripts/precommit_check.py --install` installs a git hook that blocks commits containing secret paths, key values or token-shaped strings.
+
+## Stock screener (app tab "Stock screener", `src/crisislab/screener.py`)
+Filters by P/E, forward dividend yield, EV/EBITDA, ROE, net debt / EBITDA, revenue growth, market cap (USD),
+markets and sectors, over Yahoo's equity screener. Settings are in `config.yaml` under `screener`.
+- Markets: every Yahoo region except China, Hong Kong, Russia, South Africa and Egypt. Yahoo filters by listing
+  venue, not by company, so companies are also dropped by reporting currency (e.g. PetroChina trades in Frankfurt
+  but reports in CNY) and, for the enriched rows, by profile country (China, Hong Kong, Macau, Russia, Africa).
+- Secondary venues (Frankfurt, OTC, Cboe Europe, NEO, ...) are removed and each company keeps its most traded
+  listing. Cross-listings are kept only in the US (ADRs); others, such as Brazilian BDRs, are dropped.
+- Market caps are converted to USD with Yahoo FX rates; prices quoted in sub-units (GBp, ILA, KWF) are handled.
+- The largest rows get the company profile (country, sector, EBITDA margin, ROE, debt / equity, payout) and news:
+  items over the last 7 days (Yahoo returns about 10, so 10 means "10 or more"), the latest headline, and words
+  from a transparent list (investigation, lawsuit, downgrade, dividend cut / buyback, upgrade, ...).
+- A `check` column says when a row needs a second look (dividend yield above 10%, missing P/E, EV/EBITDA out of
+  range, payout above 100%). Free fundamentals have gaps and mix-ups.
+
+A screen lists companies that match numbers; it is not a recommendation to buy or sell anything.

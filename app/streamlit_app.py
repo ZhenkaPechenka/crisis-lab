@@ -40,7 +40,8 @@ st.caption("Equity-market crises in Korea and Turkey (2026) · fund flows · por
            f"mode: **{S.mode}**" + (" (synthetic portfolio, % only)" if S.mode == "demo" else ""))
 st.info(DISCLAIMER)
 
-tabs = st.tabs(["Crises", "After a crash day", "Turkey: funds", "Portfolio", "Stress & risk class", "Alerts"])
+tabs = st.tabs(["Crises", "After a crash day", "Turkey: funds", "Portfolio", "Stress & risk class", "Alerts",
+                "Stock screener"])
 
 # ------------------------------------------------------------------ 1. crises
 with tabs[0]:
@@ -225,3 +226,80 @@ with tabs[5]:
 
 The same alert is sent at most once per {a['cooldown_hours']} h. Messages show percentages; amounts only in private mode.
 """)
+
+# ------------------------------------------------------------------ 7. stock screener
+with tabs[6]:
+    from crisislab import screener as SC
+    sc = S.raw["screener"]
+    st.subheader("Stock screener: world markets without China, Russia and Africa")
+    st.write("Yahoo's equity screener, one query per market; companies are also excluded by reporting currency and "
+             "profile country, secondary listings and duplicates are removed, and market cap is converted to USD. "
+             "Free fundamentals have gaps and mix-ups: the **check** column says why a row deserves a second look. "
+             "A screen lists companies that match numbers; it is not a recommendation.")
+    d = SC.Filters.defaults(S)
+
+    def opt(label, value, key, help=None):
+        on = st.checkbox(label, value=value is not None, key=f"on_{key}", help=help)
+        return st.number_input(label, value=float(value if value is not None else 0.0), key=key,
+                               label_visibility="collapsed", disabled=not on) if on else None
+
+    c = st.columns(4)
+    with c[0]:
+        pe_max = opt("P/E at most", d.pe_max, "pe_max")
+        pe_min = opt("P/E at least", d.pe_min, "pe_min", "0 removes loss-making companies")
+    with c[1]:
+        dy = opt("Dividend yield at least, %", d.dividend_yield_min, "dy", "forward dividend yield")
+        roe = opt("ROE at least, %", d.roe_min, "roe")
+    with c[2]:
+        ev = opt("EV / EBITDA at most", d.ev_ebitda_max, "ev")
+        nd = opt("Net debt / EBITDA at most", d.net_debt_ebitda_max, "nd")
+    with c[3]:
+        rg = opt("Revenue growth at least, %", d.revenue_growth_min, "rg", "last twelve months vs the year before")
+        cap = st.number_input("Market cap at least, USD bn", value=d.min_market_cap_usd / 1e9, min_value=0.1, step=0.5)
+    regions = SC.allowed_regions(S)
+    c2 = st.columns([2, 2, 1])
+    pick_regions = c2[0].multiselect("Markets (empty = all allowed)", regions,
+                                     help=f"left out: {', '.join(sc['exclude_regions'])} (China, Hong Kong, Russia, "
+                                          "South Africa, Egypt)")
+    pick_sectors = c2[1].multiselect("Sectors (empty = all)", SC.sectors())
+    top = c2[2].number_input("Rows with news and profile", 5, 150, int(sc["enrich_top"]), step=5)
+    f = SC.Filters(pe_min, pe_max, dy, ev, roe, nd, rg, cap * 1e9, tuple(pick_regions) or None, tuple(pick_sectors) or None)
+    run_it = st.button("Run the screen", type="primary")
+    if run_it:
+        bar = st.progress(0.0, text="Querying markets...")
+        try:
+            df, when = SC.cached_run(f, S, refresh=False, progress=lambda x: bar.progress(x, text="Querying markets..."))
+            bar.progress(1.0, text="Fetching company profiles and news...")
+            st.session_state["screen"] = (f, df, SC.enrich(df, S, top=int(top)), when)
+        except Exception as e:  # noqa: BLE001
+            st.error(f"The screen could not run: {e}")
+        bar.empty()
+    if "screen" in st.session_state:
+        f0, df, rich, when = st.session_state["screen"]
+        if f0 != f:
+            st.caption("Filters changed since the last run: press the button to update.")
+        st.write(f"**{len(df)} companies** matched ({when:%Y-%m-%d %H:%M}); the {len(rich)} largest with profile and news "
+                 "are shown (rows from excluded countries removed).")
+        if len(rich):
+            show = rich.assign(market_cap_usd_bn=(rich["market_cap_usd"] / 1e9).round(1))
+            cols = ["symbol", "name", "country", "sector", "market_cap_usd_bn", "pe", "dividend_yield", "enterpriseToEbitda",
+                    "ebitdaMargins", "returnOnEquity", "debtToEquity", "revenueGrowth", "payoutRatio", "change_52w",
+                    "news_recent", "news_risk_words", "news_positive_words", "check"]
+            st.dataframe(show[[c for c in cols if c in show]].round(2).astype(object).where(
+                             show[[c for c in cols if c in show]].notna(), ""), hide_index=True, width="stretch",
+                         column_config={"market_cap_usd_bn": "mkt cap, USD bn", "enterpriseToEbitda": "EV/EBITDA",
+                                        "ebitdaMargins": "EBITDA margin %", "returnOnEquity": "ROE %",
+                                        "debtToEquity": "debt/equity %", "revenueGrowth": "revenue growth %",
+                                        "payoutRatio": "payout %", "change_52w": "52w change %",
+                                        "dividend_yield": "dividend yield %",
+                                        "news_recent": f"news, last {sc['news_days']} days (max ~10)"})
+            st.markdown("**Latest headline per company**")
+            st.caption("Yahoo's news feed for a ticker also carries market and peer stories, so a headline is not "
+                       "always about the company itself.")
+            for r in rich.dropna(subset=["latest_headline"]).itertuples():
+                flag = f" — words: {r.news_risk_words}" if r.news_risk_words else ""
+                link = f"[{r.latest_headline}]({r.latest_url})" if r.latest_url else r.latest_headline
+                st.markdown(f"- **{r.symbol}** {r.latest_date} · {r.latest_source or ''}: {link}{flag}")
+            st.download_button("Download the full result (CSV)", df.to_csv(index=False), file_name="screen.csv")
+        st.caption("News flags count words such as " + ", ".join(sc["news_flags"]["risk"][:6]) + " in recent headlines: "
+                   "a reason to read, not a verdict.")
