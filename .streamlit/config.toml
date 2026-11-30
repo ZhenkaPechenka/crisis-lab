@@ -15,3 +15,6 @@ chartCategoricalColors = ["#E10600", "#FF7F11", "#B8327A", "#D99A00", "#A4471B"]
 
 [server]
 headless = true
+
+[client]
+toolbarMode = "viewer"
