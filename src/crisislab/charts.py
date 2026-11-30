@@ -4,12 +4,12 @@ from __future__ import annotations
 import pandas as pd
 import plotly.graph_objects as go
 
-# Reference categorical palette, slots 1-4 (validated: adjacent CVD dE >= 9.1 on light surface).
-# Slots 3-4 are below 3:1 contrast, so every highlighted line carries a direct end label.
-SERIES = ["#2a78d6", "#eb6834", "#1baf7a", "#eda100"]
-CONTEXT = "#c3c2b7"
-SURFACE = "#fcfcfb"
-TEXT, TEXT_2, GRID = "#0b0b0b", "#52514e", "#e8e7e3"
+# Red / orange palette (colour-blind check: adjacent dE >= 15.6 on the warm background).
+# Orange and amber are below 3:1 contrast, so every highlighted line carries a direct end label.
+SERIES = ["#E10600", "#FF7F11", "#B8327A", "#D99A00"]
+CONTEXT = "#C9B8AD"
+SURFACE = "#FFF8F3"
+TEXT, TEXT_2, GRID = "#2A1712", "#6B5249", "#F1E1D6"
 
 
 def _layout(fig: go.Figure, title: str, ytitle: str) -> go.Figure:

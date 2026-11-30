@@ -153,8 +153,8 @@ def price_text(q: Quote, bench: Quote | None) -> str:
 
 
 # ---------------------------------------------------------------- chart (PNG for Telegram)
-SURFACE, TEXT, TEXT_2, GRID = "#fcfcfb", "#0b0b0b", "#52514e", "#e8e7e3"
-ASSET, BENCH, UP, DOWN = "#2a78d6", "#8a8984", "#2a78d6", "#eb6834"
+SURFACE, TEXT, TEXT_2, GRID = "#FFF8F3", "#2A1712", "#6B5249", "#F1E1D6"
+ASSET, BENCH, UP, DOWN = "#E10600", "#9C8A80", "#FF7F11", "#E10600"
 
 
 def chart_png(q: Quote, bench: Quote | None, period: str, vol_avg: int = 20) -> bytes:

@@ -48,7 +48,7 @@ def main() -> None:
                 print(f"[{al.rule}] {al.text}")
             return
         bot = Bot(keys.get("TELEGRAM_BOT_TOKEN"))
-        send_all = lambda text: [bot.send(c, f"⚠️ {text}") for c in allowed]  # noqa: E731
+        send_all = lambda text: [bot.send(c, f"Alert: {text}") for c in allowed]  # noqa: E731
         for al, outcome in botlogic.run_check(s, store, send_all, r, extra=botlogic.watch_alerts(s, store)):
             print(f"{outcome:10s} {al.rule}")
         return

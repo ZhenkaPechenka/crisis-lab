@@ -19,7 +19,7 @@ import streamlit as st
 from crisislab import charts
 from crisislab.config import load_settings
 
-st.set_page_config(page_title="crisis-lab", page_icon="📉", layout="wide")
+st.set_page_config(page_title="crisis-lab", layout="wide")
 S = load_settings()
 DEMO = S.path("demo_dir")
 DISCLAIMER = ("Analytics and education only, not investment advice. No buy/sell signals. "
